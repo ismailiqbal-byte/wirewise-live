@@ -1,0 +1,87 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WireWise Live</title>
+<style>body{margin:0;background:#0e1f26;color:#e3eff2;font:16px system-ui,sans-serif}#v{position:relative}video,canvas{width:100%;display:block}canvas{position:absolute;inset:0;height:100%}
+button{font:inherit;padding:12px;margin:4px;border:1px solid #5cc3dd;border-radius:6px;background:#17303a;color:inherit}p{margin:8px}</style></head><body>
+<p id="s">Loading the vision model. This needs internet and can take a while.</p>
+<div id="v"><video id="cam" playsinline muted></video><canvas id="c"></canvas></div>
+<p>Tap an object to put the white box on it, then press its name. Teach Background often (bare wall, furniture).</p>
+<div id="b"></div>
+<button id="route">Show estimated wiring</button><button id="exp">Download data</button><button id="undo">Undo last example</button><button id="clr">Clear all</button>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),cam=$('cam'),c=$('c'),g=c.getContext('2d');
+const L={Socket:'#ffc400',Switch:'#c084fc',Tap:'#22d3ee',Background:'#888'};
+let model,db,data=[],aim,hits={},next=0,routes=false,busy=false;
+const crop=document.createElement('canvas');crop.width=crop.height=224;
+const store=()=>db.transaction('d','readwrite').objectStore('d');
+const side=()=>Math.min(cam.videoWidth,cam.videoHeight)/3;
+async function embed(x,y){const s=side();crop.getContext('2d').drawImage(cam,x-s/2,y-s/2,s,s,0,0,224,224);
+ const t=tf.tidy(()=>{const e=model.infer(crop,true);return e.div(e.norm())});const a=await t.data();t.dispose();return Array.from(a)}
+function classify(e){const near=data.map(d=>({l:d.label,s:d.emb.reduce((t,v,i)=>t+v*e[i],0)})).sort((a,b)=>b.s-a.s).slice(0,5);
+ const n={};near.forEach(a=>n[a.l]=(n[a.l]||0)+1);const l=Object.keys(n).sort((a,b)=>n[b]-n[a])[0];
+ const same=near.filter(a=>a.l==l);return{l,ok:l!='Background'&&n[l]/near.length>=.6&&same[0].s>.65,s:same[0].s}}
+function status(){const n={};data.forEach(d=>n[d.label]=(n[d.label]||0)+1);
+ $('s').textContent='Examples: '+Object.keys(L).map(k=>k+' '+(n[k]||0)).join(', ')+((n.Background||0)<5?'. Teach at least 5 of Background.':'')}
+for(const k in L){const b=document.createElement('button');b.textContent=k;b.style.borderBottom='4px solid '+L[k];
+ b.onclick=async()=>{if(!model||!db||!cam.videoWidth)return;const d={label:k,emb:await embed(aim.x,aim.y),img:crop.toDataURL('image/jpeg',.8)};
+  const r=store().add(d);r.onsuccess=()=>{d.id=r.result;data.push(d);hits={};status()}};$('b').append(b)}
+c.onclick=e=>{const r=c.getBoundingClientRect();aim={x:(e.clientX-r.left)/r.width*c.width,y:(e.clientY-r.top)/r.height*c.height}};
+function cells(){const s=side(),out=[],axis=m=>{const n=Math.ceil((m-s)/(s*.75))+1;return Array.from({length:n},(_,i)=>s/2+i*(m-s)/Math.max(1,n-1))};
+ for(const y of axis(c.height))for(const x of axis(c.width))out.push({x,y});return out}
+async function scan(){if(!frozen&&!busy&&data.length>5&&cam.videoWidth&&!document.hidden){busy=true;try{const all=cells();
+ for(let i=0;i<4;i++){const k=next++%all.length,p=all[k],r=classify(await embed(p.x,p.y));if(r.ok)hits[k]={...p,...r,t:Date.now()};else delete hits[k]}}finally{busy=false}}
+ setTimeout(scan,60)}
+function draw(){const s=side();if(s){g.clearRect(0,0,c.width,c.height);g.lineWidth=4;g.font='bold 30px sans-serif';
+ const found=[];Object.values(hits).filter(h=>Date.now()-h.t<8000).sort((a,b)=>b.s-a.s).forEach(h=>{if(!found.some(f=>f.l==h.l&&Math.hypot(f.x-h.x,f.y-h.y)<s))found.push(h)});
+ const el=found.filter(f=>f.l!='Tap');if(routes&&el.length>1){const top=Math.max(20,Math.min(...el.map(f=>f.y))-s),xs=el.map(f=>f.x);
+  g.strokeStyle='#ff6b35';g.setLineDash([16,10]);g.beginPath();g.moveTo(Math.min(...xs),top);g.lineTo(Math.max(...xs),top);el.forEach(f=>{g.moveTo(f.x,top);g.lineTo(f.x,f.y)});g.stroke();g.setLineDash([])}
+ found.forEach(f=>{g.strokeStyle=g.fillStyle=L[f.l];g.strokeRect(f.x-s/2,f.y-s/2,s,s);g.fillText(f.l,f.x-s/2+6,f.y-s/2+32)});
+ g.strokeStyle='#fff';g.strokeRect(aim.x-s/2,aim.y-s/2,s,s)}requestAnimationFrame(draw)}
+$('route').onclick=()=>{routes=!routes;$('route').textContent=routes?'Hide wiring (guess only)':'Show estimated wiring'};
+$('undo').onclick=()=>{const d=data.pop();if(d){store().delete(d.id);hits={};status()}};
+let armed=0;$('clr').onclick=()=>{if(Date.now()-armed>3000){armed=Date.now();$('s').textContent='Press Clear all again to delete every example.';return}store().clear();data=[];hits={};status()};
+$('exp').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)]));a.download='wirewise-data.json';a.click()};
+(async()=>{try{
+ cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});await cam.play();
+ c.width=cam.videoWidth;c.height=cam.videoHeight;aim={x:c.width/2,y:c.height/2};draw();
+ db=await new Promise((ok,no)=>{const r=indexedDB.open('wirewise',1);r.onupgradeneeded=()=>r.result.createObjectStore('d',{keyPath:'id',autoIncrement:true});r.onsuccess=()=>ok(r.result);r.onerror=no});
+ data=await new Promise(ok=>{store().getAll().onsuccess=e=>ok(e.target.result)});
+ model=await mobilenet.load({version:2,alpha:.5});status();scan();
+}catch(e){$('s').textContent='Could not start: '+e.message+'. Open this page over https, allow the camera and check your internet.'}})();
+</script><div style="margin:8px"><button id="plan">Freeze and plan</button><span id="opt" hidden>
+<button id="pa">Panel</button><button id="in">Water inlet</button><button id="back">Remove last point</button><br>
+<label>Wall width shown (m) <input id="wm" type="number" value="3" step="0.1" style="width:4em"></label>
+<label>Priority <select id="pr"><option value="cost">Lowest cost</option><option value="safe">Fewer risks</option></select></label><br>
+<label>Wire per m <input id="pe" type="number" value="3" style="width:4em"></label>
+<label>Pipe per m <input id="pw" type="number" value="8" style="width:4em"></label></span><p id="res"></p></div>
+<script>
+let frozen=false,P=[];
+const col={...L,Panel:'#ff6b35',Inlet:'#3b82f6'},wet=l=>l=='Tap'||l=='Inlet',live=draw;
+function add(l){P.push({x:aim.x,y:aim.y,l,want:true});solve()}
+['Socket','Switch','Tap'].forEach((l,i)=>{const b=$('b').children[i],teach=b.onclick;b.onclick=()=>frozen?add(l):teach()});
+$('pa').onclick=()=>add('Panel');$('in').onclick=()=>add('Inlet');$('back').onclick=()=>{P.pop();solve()};
+$('plan').onclick=()=>{if(!cam.videoWidth)return;frozen=!frozen;$('opt').hidden=!frozen;$('plan').textContent=frozen?'Back to live camera':'Freeze and plan';
+ if(!frozen){cam.play();$('res').textContent='';return}cam.pause();P=[];
+ Object.values(hits).sort((a,b)=>b.s-a.s).forEach(h=>{if(!P.some(f=>f.l==h.l&&Math.hypot(f.x-h.x,f.y-h.y)<side()))P.push({x:h.x,y:h.y,l:h.l})});solve()};
+let paths=[];
+function solve(){paths=[];const m=(+$('wm').value||3)/c.width,safe=$('pr').value=='safe',text=[];let total=0;
+ P.filter(p=>p.want&&p.l!='Panel'&&p.l!='Inlet').forEach(n=>{
+  const src=P.filter(p=>p!=n&&wet(p.l)==wet(n.l)&&(!p.want||p.l=='Panel'||p.l=='Inlet'));
+  if(!src.length){text.push(n.l+': mark '+(wet(n.l)?'a water inlet':'the panel')+' first.');return}
+  let best;src.forEach(s=>{[['along the source height',[s,{x:n.x,y:s.y},n]],['along the new point height',[s,{x:s.x,y:n.y},n]],
+   ['along the top',[s,{x:s.x,y:30},{x:n.x,y:30},n]],['along the bottom',[s,{x:s.x,y:c.height-30},{x:n.x,y:c.height-30},n]]].forEach(([name,pts])=>{
+   let len=0,risk=0;for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],d=Math.hypot(b.x-a.x,b.y-a.y);len+=d*m;
+    if(a.y==b.y&&d>1&&a.y>60&&a.y<c.height-60)risk+=1;
+    P.filter(q=>wet(q.l)!=wet(n.l)).forEach(q=>{const x=Math.max(Math.min(a.x,b.x),Math.min(q.x,Math.max(a.x,b.x))),y=Math.max(Math.min(a.y,b.y),Math.min(q.y,Math.max(a.y,b.y)));if(Math.hypot(q.x-x,q.y-y)*m<.3)risk+=3})}
+   const cost=len*$(wet(n.l)?'pw':'pe').value,score=cost+risk*(safe?50:2);
+   if(!best||score<best.score)best={name,pts,len,cost,score,risk,from:s.l}})});
+  paths.push({...best,wet:wet(n.l)});total+=best.cost;
+  text.push(`New ${n.l.toLowerCase()}: run from the ${best.from.toLowerCase()} ${best.name}, ${best.len.toFixed(1)} m, cost ${best.cost.toFixed(0)}${best.risk>=3?'. Passes close to water or electrics, check this':''}.`)});
+ $('res').textContent=text.length?text.join(' ')+' Total material: '+total.toFixed(0)+'. Estimate only; have a professional check it.':'Tap where you want something new, then press its name. Mark the panel or water inlet too.'}
+['wm','pr','pe','pw'].forEach(i=>$(i).onchange=solve);
+draw=function(){if(!frozen)return live();const s=side()/3;g.clearRect(0,0,c.width,c.height);g.lineWidth=6;g.font='bold 28px sans-serif';
+ paths.forEach(p=>{g.strokeStyle=p.wet?'#3b82f6':'#ff6b35';g.setLineDash([16,10]);g.beginPath();p.pts.forEach((q,i)=>i?g.lineTo(q.x,q.y):g.moveTo(q.x,q.y));g.stroke()});g.setLineDash([]);
+ P.forEach(p=>{g.fillStyle=col[p.l];g.beginPath();g.arc(p.x,p.y,14,0,7);g.fill();g.fillText((p.want?'New ':'')+p.l,p.x+18,p.y)});
+ g.strokeStyle='#fff';g.strokeRect(aim.x-s/2,aim.y-s/2,s,s);requestAnimationFrame(draw)};
+</script>
+</body></html>
