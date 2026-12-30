@@ -1,51 +1,61 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WireWise Live</title>
-<style>body{margin:0;background:#0e1f26;color:#e3eff2;font:16px system-ui,sans-serif}#v{position:relative}video,canvas{width:100%;display:block}canvas{position:absolute;inset:0;height:100%}
-button,select,input{font:inherit;padding:10px;margin:3px;border:1px solid #5cc3dd;border-radius:6px;background:#17303a;color:inherit}input{width:4em}p,.r{margin:8px}#s{font-weight:bold}</style></head><body>
-<p id="s">Starting camera…</p><div id="v"><video id="cam" playsinline muted></video><canvas id="c"></canvas></div>
-<div class="r"><button id="fz">1. Freeze picture</button></div>
-<div class="r" id="ed" hidden><p>2. Tap the picture, then choose what goes there.</p>
-<button data-a="Panel">Power source</button><button data-a="Water">Water source</button><br>
-<button data-a="Socket">New socket</button><button data-a="Switch">New switch</button><button data-a="Tap">New tap</button><br>
-<button id="un">Remove last</button><br>Visible wall width (m) <input id="wm" type="number" value="3" step="0.1">
-<br>Cost per metre: wire <input id="pe" type="number" value="3"> pipe <input id="pw" type="number" value="8"><p id="res"></p></div>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WireWise Scan</title>
+<style>body{margin:0;background:#0d1b22;color:#e6f1f4;font:15px system-ui,sans-serif}header{padding:14px;font-size:21px;font-weight:700;color:#5fd0ea}section{margin:10px;padding:12px;background:#162c36;border-radius:14px}
+button,select,input,.f{font:inherit;color:inherit;background:#1f404d;border:0;border-radius:9px;padding:11px;margin:3px}.p{background:#1497b8;font-weight:700}input[type=number]{width:3.5em}#v{position:relative}video,canvas{width:100%;display:block;border-radius:10px}#o{position:absolute;inset:0;height:100%}.d{border-top:1px solid #335560;padding:8px 0;display:flex;gap:8px}.d span{flex:1}small{color:#a9c4cc}</style></head><body>
+<header>⚡ WireWise Scan</header>
+<section>Room (m): length <input id="L" type="number" value="4"> width <input id="W" type="number" value="3"> height <input id="H" type="number" value="2.7"></section>
+<section><p><small>Stand in the middle of the room, hold the phone upright, face your first wall (Wall A), press Start, then turn slowly clockwise.</small></p>
+<button class="p" id="start">Start live scan</button><button id="deep" disabled>Deep scan (sockets, switches)</button><p id="s">Loading quick detector…</p>
+<div id="v"><video id="cam" playsinline muted></video><canvas id="o"></canvas></div><select id="kind"></select><button id="add">Add at centre</button></section>
+<section>Or use a photo of <select id="wall"><option value="0">Wall A</option><option value="1">Wall B</option><option value="2">Wall C</option><option value="3">Wall D</option></select><label class="f">Choose photo<input id="file" type="file" accept="image/*" hidden></label><canvas id="ph" width="1" height="1"></canvas></section>
+<section><b>Room model (drag to turn)</b><canvas id="m" width="700" height="520"></canvas><div id="list"></div><p><small>Predicted routes, not real hidden wiring. Have an electrician verify before any work.</small></p></section>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script><script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
 <script>
-const $=id=>document.getElementById(id),cam=$('cam'),c=$('c'),g=c.getContext('2d');
-let found=[],added=[],frozen=false,ready=false,busy=false,aim={x:0,y:0};
-const col={Socket:'#ffc400',Switch:'#c084fc',Tap:'#22d3ee',Panel:'#ff6b35',Water:'#3b82f6'},wet=l=>l=='Tap'||l=='Water';
-const say=t=>$('s').textContent=t;
-const code=`import{pipeline}from'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';
-let d;const names={'an electrical wall socket':'Socket','a light switch':'Switch','a water tap':'Tap'};
-onmessage=async e=>{try{if(!d){d=await pipeline('zero-shot-object-detection','Xenova/owlvit-base-patch32',{dtype:'q8',progress_callback:p=>p.status=='progress'&&p.file.endsWith('.onnx')&&postMessage({load:Math.round(p.progress)})});postMessage({ready:1});return}
-const out=await d(e.data,Object.keys(names),{threshold:0.08});
-postMessage({found:out.map(o=>({l:names[o.label],s:o.score,x:(o.box.xmin+o.box.xmax)/2,y:(o.box.ymin+o.box.ymax)/2,w:o.box.xmax-o.box.xmin,h:o.box.ymax-o.box.ymin}))})}catch(x){postMessage({err:x.message})}}`;
-const worker=new Worker(URL.createObjectURL(new Blob([code],{type:'text/javascript'})),{type:'module'});
-let start=0;
-function scan(){if(!ready||busy||frozen||document.hidden)return;busy=true;start=Date.now();
- const t=document.createElement('canvas');t.width=c.width;t.height=c.height;t.getContext('2d').drawImage(cam,0,0);worker.postMessage(t.toDataURL('image/jpeg',.85))}
-worker.onmessage=e=>{const m=e.data;if(m.load!=null)say('Downloading detector: '+m.load+'% (first time is slow)');
- if(m.ready){ready=true;say('Ready. Point at a wall and hold still.')}
- if(m.err){busy=false;say('Detector failed: '+m.err+'. You can still freeze and mark items by hand.')}
- if(m.found){busy=false;if(!frozen){found=[];m.found.sort((a,b)=>b.s-a.s).forEach(f=>{if(!found.some(q=>Math.hypot(q.x-f.x,q.y-f.y)<Math.max(q.w,q.h)*.6))found.push(f)});
-   say('Found '+found.length+' item(s). Last scan took '+Math.round((Date.now()-start)/1000)+' s. Hold still.')}}draw()};
-function route(){const m=(+$('wm').value||3)/c.width,all=[...found,...added],text=[],paths=[];
- added.filter(n=>n.l!='Panel'&&n.l!='Water').forEach(n=>{const main=wet(n.l)?'Water':'Panel';
-  let src=added.filter(p=>p.l==main);if(!src.length)src=found.filter(p=>wet(p.l)==wet(n.l));
-  if(!src.length){text.push('Mark a '+(wet(n.l)?'water':'power')+' source for the new '+n.l.toLowerCase()+'.');return}
-  const d=p=>Math.abs(p.x-n.x)+Math.abs(p.y-n.y),s=src.sort((a,b)=>d(a)-d(b))[0],len=d(s)*m,cost=len*$(wet(n.l)?'pw':'pe').value;
-  paths.push({s,n});text.push('New '+n.l.toLowerCase()+': about '+len.toFixed(1)+' m, material cost '+cost.toFixed(0)+'.')});
- $('res').textContent=text.join(' ')+(paths.length?' Estimate only. Have a professional check before any work.':'');return paths}
-function draw(){g.clearRect(0,0,c.width,c.height);g.lineWidth=5;g.font='bold 26px sans-serif';
- if(frozen){route().forEach(({s,n})=>{g.strokeStyle=wet(n.l)?col.Water:col.Panel;g.setLineDash([14,8]);g.beginPath();g.moveTo(s.x,s.y);g.lineTo(n.x,s.y);g.lineTo(n.x,n.y);g.stroke()});g.setLineDash([]);
-  g.strokeStyle='#fff';g.strokeRect(aim.x-15,aim.y-15,30,30)}
- found.forEach(f=>{g.strokeStyle=g.fillStyle=col[f.l];g.strokeRect(f.x-f.w/2,f.y-f.h/2,f.w,f.h);g.fillText(f.l+' '+Math.round(f.s*100)+'%',f.x-f.w/2,f.y-f.h/2-8)});
- added.forEach(a=>{g.fillStyle=col[a.l];g.beginPath();g.arc(a.x,a.y,12,0,7);g.fill();g.fillText(a.l,a.x+15,a.y)})}
-c.onclick=e=>{if(!frozen)return;const r=c.getBoundingClientRect();aim={x:(e.clientX-r.left)/r.width*c.width,y:(e.clientY-r.top)/r.height*c.height};
- const i=found.findIndex(f=>Math.abs(f.x-aim.x)<f.w/2&&Math.abs(f.y-aim.y)<f.h/2);if(i>=0&&confirm('Remove this wrong detection?'))found.splice(i,1);draw()};
-document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{const l=b.dataset.a;if(l=='Panel'||l=='Water')added=added.filter(a=>a.l!=l);added.push({l,x:aim.x,y:aim.y});draw()});
-$('un').onclick=()=>{added.pop();draw()};['wm','pe','pw'].forEach(i=>$(i).onchange=draw);
-$('fz').onclick=()=>{if(!cam.videoWidth)return;frozen=!frozen;$('ed').hidden=!frozen;added=[];$('fz').textContent=frozen?'Back to live camera':'1. Freeze picture';
- if(frozen)cam.pause();else{found=[];cam.play()}draw()};
-(async()=>{try{cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:960},height:{ideal:720}}});await cam.play();
- c.width=cam.videoWidth;c.height=cam.videoHeight;aim={x:c.width/2,y:c.height/2};say('Loading detector…');worker.postMessage(0);setInterval(scan,1000)}
- catch(e){say('Camera failed: '+e.message+'. Use the https link and allow the camera.')}})();
+const $=id=>document.getElementById(id),cam=$('cam'),o=$('o'),og=o.getContext('2d');
+const so=['13 A socket',2.5],li=c=>[c,1.5];
+const D={socket:so,switch:li('Light switch'),light:li('Light fitting'),fan:li('Ceiling fan'),aircon:['Air conditioner',4],heater:['Water heater',4],router:['Wi-Fi router (IoT hub)','Cat6'],camera:['IoT IP camera','Cat6'],db:['Consumer unit',0],tap:['Water tap',0],sink:['Sink',0],
+tv:['Television',2.5],laptop:['Laptop',2.5],refrigerator:['Refrigerator',2.5],microwave:['Microwave oven',2.5],oven:['Electric oven (check rating)',4],toaster:['Toaster',2.5],'hair drier':['Hair dryer',2.5]};
+let coco,items=[],seen={},a0=null,head=0,pitch=0,live=false,turn=.6,worker,pending=null;
+for(const k in D)$('kind').add(new Option(D[k][0],k));
+const size=()=>[+$('L').value||4,+$('W').value||3,+$('H').value||2.7];
+addEventListener('deviceorientation',e=>{if(e.alpha==null)return;const r=Math.PI/180,a=e.alpha*r,b=e.beta*r,c=e.gamma*r;
+ head=Math.atan2(-(Math.cos(a)*Math.sin(c)+Math.sin(a)*Math.sin(b)*Math.cos(c)),-(Math.sin(a)*Math.sin(c)-Math.cos(a)*Math.sin(b)*Math.cos(c)));pitch=Math.asin(-Math.cos(b)*Math.cos(c))});
+const pose=()=>({y:a0==null?0:head-a0,p:a0==null?0:pitch});
+function place(k,cx,cy,w,h,ps){const [L,W,H]=size(),f=Math.max(w,h)/2/Math.tan(.57),y=ps.y+Math.atan((cx-w/2)/f),p=ps.p+Math.atan((h/2-cy)/f);
+ const dx=Math.sin(y)*Math.cos(p),dy=Math.sin(p),dz=Math.cos(y)*Math.cos(p);const t=Math.min(L/2/Math.abs(dx),W/2/Math.abs(dz),dy>0?(H-1.4)/dy:dy<0?1.4/-dy:99);
+ const n={k,x:t*dx,y:1.4+t*dy,z:t*dz},old=items.find(i=>i.k==k&&Math.hypot(i.x-n.x,i.y-n.y,i.z-n.z)<.7);if(!old){items.push(n);render()}}
+function boxes(c,list){c.lineWidth=4;c.font='bold 28px sans-serif';c.strokeStyle=c.fillStyle='#5fd0ea';list.forEach(([k,x,y,w,h])=>{c.strokeRect(x,y,w,h);c.fillText(D[k][0],x+4,y+28)})}
+const quick=async el=>(await coco.detect(el,20,.55)).filter(d=>D[d.class]).map(d=>[d.class,...d.bbox]);
+async function loop(){if(live&&coco&&!document.hidden){try{const ps=pose(),w=cam.videoWidth,h=cam.videoHeight,found=await quick(cam);og.clearRect(0,0,w,h);boxes(og,found);
+ og.strokeStyle='#fff';og.strokeRect(w/2-20,h/2-20,40,40);found.forEach(([k,x,y,bw,bh])=>{seen[k]=(seen[k]||0)+1;if(seen[k]>1)place(k,x+bw/2,y+bh/2,w,h,ps)})}catch(e){$('s').textContent=e.message}}setTimeout(loop,200)}
+$('start').onclick=async()=>{try{if(!live){cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640},height:{ideal:480}}});await cam.play();o.width=cam.videoWidth;o.height=cam.videoHeight;live=true}
+ a0=head;$('start').textContent='Reset direction to Wall A';$('s').textContent='Scanning. Turn slowly.'}catch(e){$('s').textContent='Camera failed: '+e.message}};
+const code=`import{pipeline}from'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';let d;
+const n={'an electrical wall socket':'socket','a light switch':'switch','a water tap':'tap','a lamp':'light','a ceiling fan':'fan','an air conditioner':'aircon','a wifi router':'router','a security camera':'camera','an electrical distribution box':'db'};
+onmessage=async e=>{try{d=d||await pipeline('zero-shot-object-detection','Xenova/owlvit-base-patch32',{dtype:'q8'});const r=await d(e.data,Object.keys(n),{threshold:.1});
+postMessage({r:r.map(o=>[n[o.label],o.box.xmin,o.box.ymin,o.box.xmax-o.box.xmin,o.box.ymax-o.box.ymin])})}catch(x){postMessage({err:x.message})}}`;
+function deep(src,w,h,ps,show){if(pending)return;const t=document.createElement('canvas');t.width=w;t.height=h;t.getContext('2d').drawImage(src,0,0,w,h);
+ if(!worker){worker=new Worker(URL.createObjectURL(new Blob([code],{type:'text/javascript'})),{type:'module'});worker.onmessage=e=>{const p=pending;pending=null;if(e.data.err){$('s').textContent='Deep scan failed: '+e.data.err;return}
+  e.data.r.forEach(([k,x,y,bw,bh])=>place(k,x+bw/2,y+bh/2,p.w,p.h,p.ps));if(p.show)boxes(p.show,e.data.r);$('s').textContent='Deep scan found '+e.data.r.length+' in '+Math.round((Date.now()-p.t)/1000)+' s.'}}
+ pending={w,h,ps,show,t:Date.now()};$('s').textContent='Deep scan running. The first one downloads a large model and is slow.';worker.postMessage(t.toDataURL('image/jpeg',.85))}
+$('deep').onclick=()=>{if(live)deep(cam,cam.videoWidth,cam.videoHeight,pose());else $('s').textContent='Start the live scan first.'};
+$('file').onchange=e=>{const im=new Image;im.onload=async()=>{if(!coco)return;const c=$('ph'),k=Math.min(1,900/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;const g=c.getContext('2d');g.drawImage(im,0,0,c.width,c.height);
+ const ps={y:$('wall').value*Math.PI/2,p:0},found=await quick(c);deep(c,c.width,c.height,ps,g);found.forEach(([t,x,y,w,h])=>place(t,x+w/2,y+h/2,c.width,c.height,ps));boxes(g,found)};im.src=URL.createObjectURL(e.target.files[0]);e.target.value=''};
+$('add').onclick=()=>place($('kind').value,1,1,2,2,pose());
+function render(){const [L,W,H]=size(),c=$('m'),g=c.getContext('2d'),k=480/Math.hypot(L,W,H),P=2*(L+W),top=H-.2;
+ const pr=([x,y,z])=>{const X=x*Math.cos(turn)+z*Math.sin(turn),Z=z*Math.cos(turn)-x*Math.sin(turn);return[350+X*k,260-((y-H/2)*.9+Z*.4)*k]};
+ const line=(p,col)=>{g.strokeStyle=col;g.lineWidth=3;g.beginPath();p.forEach((q,i)=>g[i?'lineTo':'moveTo'](...pr(q)));g.stroke()};
+ const per=i=>{const d=[Math.abs(i.z-W/2),Math.abs(i.x-L/2),Math.abs(i.z+W/2),Math.abs(i.x+L/2)],w=d.indexOf(Math.min(...d));return[i.x+L/2,L+W/2-i.z,L+W+L/2-i.x,2*L+W+i.z+W/2][w]};
+ const at=s=>{s=(s%P+P)%P;return s<L?[s-L/2,top,W/2]:s<L+W?[L/2,top,W/2-(s-L)]:s<2*L+W?[L/2-(s-L-W),top,-W/2]:[-L/2,top,s-2*L-W-W/2]};
+ g.clearRect(0,0,700,520);const X=L/2,Z=W/2;[0,H].forEach(y=>line([[-X,y,-Z],[X,y,-Z],[X,y,Z],[-X,y,Z],[-X,y,-Z]],'#4d7481'));[[-X,-Z],[X,-Z],[X,Z],[-X,Z]].forEach(([x,z])=>line([[x,0,z],[x,H,z]],'#4d7481'));
+ const db=items.find(i=>i.k=='db')||{x:.3-X,y:1.6,z:Z},s0=per(db);$('list').innerHTML='';g.font='18px sans-serif';
+ g.fillStyle='#fff';g.fillText('Wall A',...pr([0,0,Z]));g.fillText('Consumer unit',...pr([db.x,db.y,db.z]));
+ items.forEach((i,n)=>{const [name,mm]=D[i.k];let info='No electrical cable listed';
+  if(mm){let d=((per(i)-s0)%P+P)%P;if(d>P/2)d-=P;const p=[[db.x,db.y,db.z],at(s0)];for(let t=1;t<=20;t++)p.push(at(s0+d*t/20));p.push([i.x,i.y,i.z]);
+   const len=p.slice(1).reduce((a,q,j)=>a+Math.hypot(...q.map((v,m)=>v-p[j][m])),0);line(p,mm=='Cat6'?'#4ade80':mm==4?'#f87171':mm==1.5?'#facc15':'#fb923c');
+   info=(mm=='Cat6'?'Cat6 data cable':mm+' mm² twin and earth (typical)')+', about '+len.toFixed(1)+' m'}
+  const [x,y]=pr([i.x,i.y,i.z]);g.fillStyle='#5fd0ea';g.fillRect(x-6,y-6,12,12);g.fillText((n+1)+'. '+name,x+9,y);
+  const row=document.createElement('div');row.className='d';row.innerHTML=`<span>${n+1}. <b>${name}</b><br><small>${info}</small></span><button>✕</button>`;row.lastChild.onclick=()=>{items.splice(n,1);seen={};render()};$('list').append(row)})}
+let px=null;$('m').style.touchAction='pan-y';$('m').onpointerdown=e=>px=e.clientX;onpointerup=onpointercancel=()=>px=null;$('m').onpointermove=e=>{if(px!=null){turn+=(e.clientX-px)*.01;px=e.clientX;render()}};
+['L','W','H'].forEach(i=>$(i).onchange=()=>{items=[];seen={};render()});
+render();loop();cocoSsd.load({base:'lite_mobilenet_v2'}).then(m=>{coco=m;$('deep').disabled=false;$('s').textContent='Ready.'}).catch(e=>$('s').textContent='Model failed to load: '+e.message);
 </script></body></html>
